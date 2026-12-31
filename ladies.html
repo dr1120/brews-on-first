@@ -140,7 +140,7 @@ footer{text-align:center;color:var(--muted);font-size:14px;padding:10px 20px 40p
 </header>
 <nav id="nav" aria-label="Sections">
   <button data-tab="setup" class="on">Summon Data</button>
-  <button data-tab="oracle" disabled>The Oracle</button>
+  <button data-tab="oracle" disabled>The Playoffs</button>
   <button data-tab="grimoire" disabled>Grimoire</button>
   <button data-tab="charts" disabled>Scrying Pools</button>
   <button data-tab="multiverse" disabled>The Multiverse</button>
@@ -174,8 +174,8 @@ footer{text-align:center;color:var(--muted);font-size:14px;padding:10px 20px 40p
 </section>
 
 <section id="p-oracle" class="panel">
-  <h2>The Oracle</h2>
-  <p class="lede">Adonis, Keeper of the Ledger, narrates your season. Dim the lights. Press play (sound on for the full effect).</p>
+  <h2>The Playoffs</h2>
+  <p class="lede">Adonis opens with the battle for the crown, then replays the regular season that led here. Dim the lights. Press play (sound on for the full effect).</p>
   <div class="stage">
     <div class="host" id="host">
       <svg id="witch" viewBox="0 0 300 460" role="img" aria-label="Adonis, portrait arriving soon">
@@ -200,6 +200,8 @@ footer{text-align:center;color:var(--muted);font-size:14px;padding:10px 20px 40p
     <button class="btn alt" id="bMute">Sound: on</button>
     <div class="dots" id="dots"></div>
   </div>
+    <h3>The Bracket</h3>
+  <div id="arena"></div>
   <div class="ctl" id="voiceRow">
     <select id="voiceSel" aria-label="Voice"></select>
     <select id="rateSel" aria-label="Speed"><option value="0.8">Speed: slow</option><option value="0.9" selected>Speed: relaxed</option><option value="1">Speed: normal</option><option value="1.15">Speed: fast</option></select>
@@ -210,7 +212,7 @@ footer{text-align:center;color:var(--muted);font-size:14px;padding:10px 20px 40p
 
 <section id="p-grimoire" class="panel">
   <h2>The Grimoire</h2>
-  <p class="lede">Every metric, every house. Tap a column to sort. Hover (or long-press) a header for what it means.</p>
+  <p class="lede">Every metric, every house, for the regular season. Tap a column to sort. Hover (or long-press) a header for what it means.</p>
   <div class="row" style="margin:0 0 12px"><button class="btn" id="copyScroll">Copy shareable scroll</button><span id="copied" class="note"></span></div>
   <div class="tw"><table id="tbl"></table></div>
 </section>
@@ -295,9 +297,9 @@ function ingest(rows,label){
   setMsg(`${label}: ${LG.teams.length} houses over ${LG.weeks.length} weeks. The Ledger is open.`,'ok');
   setTimeout(()=>showTab('oracle'),500);
 }
-$('#goCsv').onclick=()=>{setMsg('');ingest(parseCSV($('#csv').value),'Scores received');};
-$('#goDemo').onclick=()=>{setMsg('');ingest(demoRows(),'Demo league conjured');};
-$('#file').onchange=e=>{const f=e.target.files[0];if(!f)return;const r=new FileReader();r.onload=()=>{$('#csv').value=r.result;ingest(parseCSV(r.result),'File received');};r.readAsText(f);};
+$('#goCsv').onclick=()=>{setMsg('');PO=null;ingest(parseCSV($('#csv').value),'Scores received');};
+$('#goDemo').onclick=()=>{setMsg('');PO=null;ingest(demoRows(),'Demo league conjured');};
+$('#file').onchange=e=>{const f=e.target.files[0];if(!f)return;const r=new FileReader();r.onload=()=>{PO=null;$('#csv').value=r.result;ingest(parseCSV(r.result),'File received');};r.readAsText(f);};
 $('#tpl').onclick=()=>{const csv='week,team,points,opponent\n'+demoRows().slice(0,4).map(r=>[r.week,r.team,r.points,r.opp].join(',')).join('\n')+'\n';
   const a=document.createElement('a');a.href=URL.createObjectURL(new Blob([csv],{type:'text/csv'}));a.download='league-template.csv';a.click();};
 $('#goSleeper').onclick=async()=>{
@@ -329,12 +331,13 @@ async function loadSleeper(id){
     });
   });
   if(!rows.length)throw new Error('No completed weeks with scores yet');
+  try{PO=await loadPlayoffs(j,id,league,state,name);}catch(_){PO=null;}
   return rows;
 }
 
 /* ===== The Oracle ===== */
 const AUD=new Audio();AUD.preload='auto';
-let NARR=null;
+let NARR=null,PO=null;
 let slides=[],cur=0,playing=false,token=0,typer=null,muted=false,voice=null;
 let vName='',vRate=.88,vPitch=.6;
 try{vName=localStorage.getItem('ladiesVoice')||'';vRate=+localStorage.getItem('ladiesRate')||.88;vPitch=+localStorage.getItem('ladiesPitch')||.6;}catch(_){}
@@ -365,7 +368,7 @@ function renderCard(i){
   document.querySelectorAll('#dots button').forEach((d,k)=>d.classList.toggle('on',k===i));
 }
 function buildOracle(){
-  stopPlay();slides=NARR?NARR.slides:buildSlides(ST,LG,SM,SIM,VARIANT.persona);cur=0;
+  stopPlay();slides=NARR?NARR.slides:buildSlides(ST,LG,SM,SIM,VARIANT.persona,PO);cur=0;
   const rec=slides.some(s=>s.audio);$('#voiceRow').style.display=rec?'none':'';
   $('#voiceNote').style.display=rec?'none':'';
   $('#dots').innerHTML=slides.map((s,i)=>`<button aria-label="Scene ${i+1}: ${esc(s.h)}" data-i="${i}"></button>`).join('');
@@ -540,7 +543,23 @@ function renderDuels(){
   $('#opps').innerHTML='<div class="list">'+ST.pairs.slice(-6).reverse().map(li).join('')+'</div>';
 }
 
-function renderAll(){renderGrimoire();renderCharts();renderMulti();renderDuels();buildOracle();}
+function renderArena(){
+  const el=$('#arena');if(!el)return;
+  if(!PO||!PO.games||!PO.games.length){el.innerHTML='<p class="note">The playoff bracket has not been drawn yet. Return once the regular season has ended.</p>';return;}
+  let h=`<p class="note">Regular season: weeks 1 to ${PO.start-1}. Playoffs: weeks ${PO.start} to ${PO.last}.</p>`;
+  if(PO.champion)h+=`<div class="verdict">${esc(PO.champion)} wins the Dominique Dance and rules the realm.</div>`;
+  else if(PO.final)h+=`<div class="verdict">The Dominique Dance: ${esc(PO.final.a)} vs ${esc(PO.final.b)}.</div>`;
+  let cur='';
+  PO.games.forEach(g=>{
+    const k=g.type+'|'+g.label;
+    if(k!==cur){if(cur)h+='</div>';h+=`<h3>${esc(g.label)}</h3><div class="list">`;cur=k;}
+    if(g.w&&g.l){const ws=g.w===g.a?g.as:g.bs,ls=g.w===g.a?g.bs:g.as;
+      h+=`<div class="li g"><span>${esc(g.w)} def. ${esc(g.l)}</span><b>${g.as!=null&&g.bs!=null?f1(ws)+' to '+f1(ls):'advances'}</b></div>`;}
+    else h+=`<div class="li"><span>${esc(g.a||'TBD')} vs ${esc(g.b||'TBD')}</span><b>pending</b></div>`;
+  });
+  el.innerHTML=h+'</div>';
+}
+function renderAll(){renderGrimoire();renderCharts();renderMulti();renderDuels();renderArena();buildOracle();}
 const DEFAULT_LEAGUE_ID='1399584665517436928'; // used only if no weekly snapshot exists yet
 /* ===== Auto-load: ?league=ID (live, browser voice) or the weekly snapshot + recorded narration built by GitHub Actions ===== */
 (async function boot(){
@@ -552,7 +571,7 @@ const DEFAULT_LEAGUE_ID='1399584665517436928'; // used only if no weekly snapsho
       const d=await r.json();
       try{const nr=await fetch(VARIANT.narration,{cache:'no-cache'});if(nr.ok){const n=await nr.json();if(n&&n.slides&&n.slides.length)NARR=n;}}catch(_){}
       if(d.name)document.querySelector('.tag').textContent=d.name+': serving the truth your group chat is dying to hear';
-      ingest(d.rows,`${d.name||'League'}, updated ${new Date(d.generated).toLocaleDateString()}`);
+      PO=d.playoffs||null;ingest(d.rows,`${d.name||'League'}, updated ${new Date(d.generated).toLocaleDateString()}`);
       return;
     }
   }catch(e){}
@@ -606,7 +625,7 @@ function showWood(){
   const m=location.hostname.match(/^([^.]+)\.github\.io$/),seg=location.pathname.split('/')[1];
   if(!m||!seg)return;
   fetch('https://api.github.com/repos/'+m[1]+'/'+seg+'/contents/').then(r=>r.ok?r.json():[]).then(list=>{
-    WOOD=(list||[]).filter(f=>/\.(png|jpe?g|gif|webp)$/i.test(f.name)&&!/^(seraphina|ladies-host)\./i.test(f.name)).map(f=>encodeURIComponent(f.name));
+    WOOD=(list||[]).filter(f=>/\.(png|jpe?g|gif|webp)$/i.test(f.name)&&!/^(seraphina|ladies-host|wizard)\./i.test(f.name)).map(f=>encodeURIComponent(f.name));
     if(WOOD.length)sprinkleEggs();
   }).catch(()=>{});
 })();

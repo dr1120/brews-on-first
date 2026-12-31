@@ -15,7 +15,7 @@ const STYLE = process.env.OPENAI_TTS_INSTRUCTIONS ||
   'Pronounce the fantasy team names clearly. Where you see the letters D S T, say them as three separate letters: dee, ess, tee.';
 
 const core = await readFile(new URL('./ledger-core.js', import.meta.url), 'utf8');
-const L = new Function(core + '\nreturn {buildLeague,compute,simulate,multiSummary,buildSlides,mulberry,demoRows,spoken,PERSONAS};')();
+const L = new Function(core + '\nreturn {buildLeague,compute,simulate,multiSummary,buildSlides,mulberry,demoRows,spoken,PERSONAS,loadPlayoffs,demoPlayoffs};')();
 
 const exists = async (f) => { try { await access(f); return true; } catch { return false; } };
 const warn = (m) => console.log(`::warning::${m}`);
@@ -49,17 +49,22 @@ async function sleeperRows() {
       rows.push({ week: w, team: name[x.roster_id], points: x.points, opp: o ? name[o.roster_id] : '' });
     }));
   }
-  return { rows, name: league.name, season: league.season };
+  let playoffs = null;
+  try { playoffs = await L.loadPlayoffs(j, LEAGUE_ID, league, state, name); }
+  catch (e) { warn(`Playoff bracket could not be read: ${e.message}`); }
+  return { rows, name: league.name, season: league.season, playoffs };
 }
 
 const demo = process.argv.includes('--demo');
-const { rows, name, season } = demo ? { rows: L.demoRows(), name: 'Demo League', season: 'demo' } : await sleeperRows();
+const { rows, name, season, playoffs } = demo ? { rows: L.demoRows(), name: 'Demo League', season: 'demo', playoffs: L.demoPlayoffs(L.demoRows()) } : await sleeperRows();
 if (!rows.length) { console.log('No completed weeks with scores yet; nothing to do.'); process.exit(0); }
 
 await mkdir(`${OUT}/data`, { recursive: true });
 await mkdir(`${OUT}/audio`, { recursive: true });
-await writeFile(`${OUT}/data/league.json`, JSON.stringify({ generated: new Date().toISOString(), name, season, rows }));
+await writeFile(`${OUT}/data/league.json`, JSON.stringify({ generated: new Date().toISOString(), name, season, rows, playoffs: playoffs || null }));
 console.log(`Scores: ${rows.length} rows through week ${Math.max(...rows.map(r => r.week))}.`);
+if (playoffs) console.log(`Playoffs: ${playoffs.games.length} games read${playoffs.champion ? '; champion ' + playoffs.champion : '; no champion yet'}.`);
+else console.log('Playoffs: no bracket found yet.');
 
 /* ---------- 2. scripts and 3. voices, one pass per host ---------- */
 const league = L.buildLeague(rows);
@@ -77,7 +82,7 @@ const HOSTS = [
 ];
 
 for (const H of HOSTS) {
-  const slides = L.buildSlides(ST, league, SM, sim, H.persona);
+  const slides = L.buildSlides(ST, league, SM, sim, H.persona, playoffs);
   const hash = createHash('sha256').update(JSON.stringify(slides.map(s => L.spoken(s.say))) + MODEL + H.voice + H.style).digest('hex').slice(0, 10);
   let prev = null;
   try { prev = JSON.parse(await readFile(`${OUT}/data/${H.json}`, 'utf8')); } catch {}
