@@ -35,7 +35,13 @@ jobs:
           git add data audio
           if ! git diff --cached --quiet; then
             git commit -m "Weekly ledger refresh"
-            git push
+            # if someone else pushed while this ran, pull their changes in first, then push (tries up to 4 times)
+            ok=0
+            for i in 1 2 3 4; do
+              if git pull --rebase origin main && git push origin HEAD:main; then ok=1; break; fi
+              sleep $((i * 5))
+            done
+            [ "$ok" = 1 ] || exit 1
           fi
       - name: Tell GitHub Pages to rebuild the site
         env:
